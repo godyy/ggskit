@@ -7,6 +7,7 @@ import (
 
 	"github.com/godyy/gactor"
 	codecc2s "github.com/godyy/ggskit/base/codec/c2s"
+	"github.com/godyy/ggskit/base/trace"
 	"github.com/godyy/glog"
 	"github.com/godyy/gutils/container/kv"
 	"google.golang.org/protobuf/proto"
@@ -98,7 +99,7 @@ func (s *Service) RPCWithDeadline(to ActorUID, args proto.Message, deadline time
 		err          error
 	)
 
-	argsPayload, err = NewS2SPayload(args, s.S2S)
+	argsPayload, err = NewS2SPayload(args, trace.New(), s.S2S)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +126,7 @@ func (s *Service) RPC(to ActorUID, args proto.Message) (proto.Message, error) {
 		err          error
 	)
 
-	argsPayload, err = NewS2SPayload(args, s.S2S)
+	argsPayload, err = NewS2SPayload(args, trace.New(), s.S2S)
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +148,7 @@ func (s *Service) RPCWithContext(ctx context.Context, to ActorUID, args proto.Me
 		err          error
 	)
 
-	argsPayload, err = NewS2SPayload(args, s.S2S)
+	argsPayload, err = NewS2SPayload(args, trace.New(), s.S2S)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +199,7 @@ func serviceAsyncRPCCallback(r gactor.RPCResp) {
 // AsyncRPCWithDeadline 向 to 指向的 Actor 发起异步 RPC 调用.
 // deadline 指定具体超时时刻.
 func (s *Service) AsyncRPCWithDeadline(to ActorUID, args proto.Message, cb ServiceAsyncRPCFunc, cbctx any, deadline time.Time) error {
-	argsPayload, err := NewS2SPayload(args, s.S2S)
+	argsPayload, err := NewS2SPayload(args, trace.New(), s.S2S)
 	if err != nil {
 		return err
 	}
@@ -219,7 +220,7 @@ func (s *Service) AsyncRPCWithTimeout(to ActorUID, args proto.Message, cb Servic
 
 // AsyncRPC 向 to 指向的 Actor 发起异步 RPC 调用.
 func (s *Service) AsyncRPC(to ActorUID, args proto.Message, cb ServiceAsyncRPCFunc, cbctx any) error {
-	argsPayload, err := NewS2SPayload(args, s.S2S)
+	argsPayload, err := NewS2SPayload(args, trace.New(), s.S2S)
 	if err != nil {
 		return err
 	}
@@ -235,7 +236,7 @@ func (s *Service) AsyncRPC(to ActorUID, args proto.Message, cb ServiceAsyncRPCFu
 // AsyncRPCWithContext 向 to 指向的 Actor 发起异步 RPC 调用.
 // 超时 deadline 从 ctx 获取，若未设置, 使用默认超时时间.
 func (s *Service) AsyncRPCWithContext(ctx context.Context, to ActorUID, args proto.Message, cb ServiceAsyncRPCFunc, cbctx any) error {
-	argsPayload, err := NewS2SPayload(args, s.S2S)
+	argsPayload, err := NewS2SPayload(args, trace.New(), s.S2S)
 	if err != nil {
 		return err
 	}
@@ -250,7 +251,7 @@ func (s *Service) AsyncRPCWithContext(ctx context.Context, to ActorUID, args pro
 
 // Cast 发送消息到目标actor.
 func (s *Service) Cast(to ActorUID, msg proto.Message) error {
-	payload, err := NewS2SPayload(msg, s.S2S)
+	payload, err := NewS2SPayload(msg, trace.New(), s.S2S)
 	if err != nil {
 		return err
 	}

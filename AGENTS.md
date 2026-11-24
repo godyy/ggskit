@@ -38,7 +38,8 @@ ggskit
 │   ├── errs         带错误码的错误
 │   ├── flags        统一 flag 注册与解析
 │   ├── logger       日志 (基于 glog)
-│   └── protocol     protobuf 协议注册表
+│   ├── protocol     protobuf 协议注册表
+│   └── trace        链路追踪 TraceID (W3C Trace Context)
 ├── infra/           基础设施
 │   ├── actor        基于 gactor 的 Actor 封装
 │   ├── cluster      基于 gcluster + etcd 的集群服务
@@ -81,6 +82,7 @@ ggskit
 - 编译期/运行期开关统一走 `base/env`(`env.Get().Dev()/Prod()/Debug()`), 不要在业务中散落硬编码判断.
 - 命令行参数统一走 `base/flags`(注册、`Parse`、`AddParsedFunc` 回调), 需要 flag 覆盖配置时实现 `config.ConfigWithFlags`.
 - 日志统一使用 `base/logger.CreateLogger` 创建 `glog.Logger`, 使用结构化字段而非字符串拼接.
+- 链路追踪统一使用 `base/trace` 生成 `TraceID`; S2S 出站经 `NewS2SPayload` 携带 traceId, 日志使用 `actor.LogWithTraceID` / `ActorLogWithTraceID` 派生带 `trace_id` 字段的子 logger, 不要手工拼接 traceId 字符串.
 - 超时控制优先使用 `utils/ctxutils` 封装的 `context.WithTimeout`(调试模式会自动放宽超时).
 - 优雅退出使用 `utils/shutdown.go` 监听 `SIGINT` / `SIGTERM`.
 - HTTP 调用使用 `utils/httputils`(请求选项 + 响应检查器, 含 `PostJson` / `GetJson`), 而非直接裸调 `http.Client`.
@@ -88,8 +90,9 @@ ggskit
 ### 具体模块要点
 
 - **base/protocol**: 协议 `PID` 由消息全名 FNV 哈希生成; 新增协议消息需注册到注册表, 保证编解码两侧一致.
-- **base/codec**: c2s 包头含 `Pt` 表(请求/响应/推送)、`Seq` 序号、`PID`; s2s 负载为 4 字节 PID + proto 负载. 修改包头结构需同步更新 `head.go` 与相关测试.
-- **infra/actor**: 是对 `gactor` 的工程化封装, 对外提供 RPC/Cast/Forward 与协议注册、模型持久化、位置注册表、路由等. 新增能力优先在此层做语法糖封装 (参考 `ContextSugarUtil` / `ActorSugarUtil`), 不改动底层 `gactor`.
+- **base/codec**: c2s 包头含 `Pt` 表(请求/响应/推送)、`Seq` 序号、`PID`; s2s 负载为 4 字节 `PID` + 16 字节 `TraceID` + proto 负载(`PayloadHeadLen` 为负载头长度). 修改包头/负载结构需同步更新相关编解码与测试.
+- **base/trace**: 基于 W3C Trace Context 的 128 位随机 `TraceID`(16 字节), 不依赖节点 ID、不做采样; `trace.New()` 生成(全零视为无效, 自动重生成), 零值表示未设置, `String()` 返回 32 位小写十六进制.
+- **infra/actor**: 是对 `gactor` 的工程化封装, 对外提供 RPC/Cast/Forward 与协议注册、模型持久化、位置注册表、路由、链路追踪等. 新增能力优先在此层做语法糖封装 (参考 `ContextSugarUtil` / `ActorSugarUtil`), 不改动底层 `gactor`. 链路追踪要点: `S2SPayload` 携带 `TraceID`, 出站经 `NewS2SPayload(msg, traceID, reg)` 必须传入有效 traceId(C2S 入口生成 root, S2S 继承上游, 缺失兜底新建); 上下文/回调通过 `CtxTraceID` 存取, 异步 RPC/AsyncCall 回调恢复发起时的 traceId; 无上下文场景(定时器/直接调用)由行为实现 `TraceIDCarrier` 提供 ambient traceId.
 - **infra/actor/metrics**: 基于 Prometheus 实现 `gactor.ServiceMonitor` / `gactor.ServiceMigrationMonitor`, 只负责指标采集; 指标暴露入口在 `infra/monitor/prometheus`.
 - **infra/cluster**: `Center` 负责 etcd 节点注册/监听 (租约保活 + 退避重试), 涉及网络重试逻辑需保持幂等与可观测.
 - **infra/mongobd**: `BD` 按哈希键将 `OpLoad`/`OpUpdate`/`OpBulk` 分发到多个 worker, 注意并发控制、默认超时与 panic 保护.

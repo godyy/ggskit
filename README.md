@@ -2,7 +2,7 @@
 
 基于 [gactor](https://github.com/godyy/gactor) 和 [gcluster](https://github.com/godyy/gcluster) 实现的游戏服务器应用开发工具包.
 
-`ggskit` 面向分布式游戏服务器场景, 在 `gactor`(Actor 模型) 与 `gcluster`(集群通信) 之上提供了一套可直接复用的基础能力与基础设施封装, 涵盖协议编解码、集群节点发现、Actor 注册与寻址、数据持久化、加解密与鉴权、日志、监控探针等模块.
+`ggskit` 面向分布式游戏服务器场景, 在 `gactor`(Actor 模型) 与 `gcluster`(集群通信) 之上提供了一套可直接复用的基础能力与基础设施封装, 涵盖协议编解码、集群节点发现、Actor 注册与寻址、数据持久化、加解密与鉴权、日志、链路追踪、监控探针等模块.
 
 ## 目录结构
 
@@ -18,7 +18,8 @@ ggskit
 │   ├── errs         带错误码的错误
 │   ├── flags        统一 flag 注册与解析
 │   ├── logger       日志
-│   └── protocol     protobuf 协议注册表
+│   ├── protocol     protobuf 协议注册表
+│   └── trace        链路追踪 TraceID (W3C Trace Context)
 ├── infra/           基础设施
 │   ├── actor        基于 gactor 的 Actor 封装
 │   ├── cluster      基于 gcluster + etcd 的集群服务
@@ -35,7 +36,8 @@ ggskit
 | 模块 | 路径 | 说明 |
 | --- | --- | --- |
 | 协议注册 | [protocol](base/protocol) | protobuf 消息注册表, 依据消息全名 FNV 哈希生成 `PID`, 支持注册、查 PID、按 PID 创建实例、校验 PID 与类型 |
-| 编解码 | [codec/c2s](base/codec/c2s) · [codec/s2s](base/codec/s2s) | C2S 数据包(包头 `Pt`/`Seq`/`PID` + proto 负载)与 S2S 负载(4 字节 PID + proto 负载)的编解码 |
+| 编解码 | [codec/c2s](base/codec/c2s) · [codec/s2s](base/codec/s2s) | C2S 数据包(包头 `Pt`/`Seq`/`PID` + proto 负载)与 S2S 负载(4 字节 `PID` + 16 字节 `TraceID` + proto 负载)的编解码 |
+| 链路追踪 | [trace](base/trace) | 基于 W3C Trace Context 的 128 位随机 `TraceID`, 不依赖节点 ID、不做采样; 提供生成、有效性与零值判断及十六进制字符串化, 用于跨 Actor/节点的调用链串联 |
 | 加解密 | [crypto](base/crypto) | 通用 `Encryptor`/`Decryptor`/`Signer`/`Verifier` 接口; [aes](base/crypto/aes) 提供 AES-GCM/CBC, [rsa](base/crypto/rsa) 提供 PKCS#1 v1.5 分块加解密与 PSS 签名验签, 并含 PEM 读写 |
 | 鉴权 | [auth/jwt](base/auth/jwt) | 基于 EdDSA 的 JWT 签发与解析, 支持从 PEM 加载公私钥 |
 | 配置 | [config](base/config) | 加载 TOML 配置文件, 支持通过 `ConfigWithFlags` 在解码后应用 flag 覆盖 |
@@ -54,6 +56,7 @@ ggskit
   - `Model` / `Modules` / `ModuleRegistry`: 基于 BSON 的数据模型与模块化持久化;
   - `Registry` / `ServerStore`: 基于 Redis 的 Actor 位置注册表(含变更 Stream 与本地缓存)与所属服务器存储;
   - `Router`: 结合节点分组与 rendezvous hashing 的 Actor 部署节点选择;
+  - `TraceIDCarrier` / `CtxTraceID` / `LogWithTraceID`: 链路追踪串联与日志辅助。C2S 请求入口生成 root `TraceID`, 经 S2S 负载逐跳透传, 异步 RPC 回调恢复 traceId, 并由 `LogWithTraceID` 等派生带 `trace_id` 字段的子 logger;
   - [metrics](infra/actor/metrics): 基于 Prometheus 的 `gactor.ServiceMonitor` / `gactor.ServiceMigrationMonitor` 实现, 采集 Actor/定时器/RPC/Cast 与迁移指标。
 - **[cluster](infra/cluster)**: 基于 `gcluster` + etcd 的集群服务。`Center` 负责在 etcd 中注册自身、同步并监听节点列表变更(带租约保活与退避重试); `Node` 描述节点信息; `Service` 组合 Center 与 Agent, 提供节点收发与查询。
 - **[mongobd](infra/mongobd)**: MongoDB 异步操作后台。`BD` 按哈希键将操作符(`OpLoad`/`OpUpdate`/`OpBulk`)分发到多个 `worker` 执行, 支持并发控制、默认超时与 panic 保护。

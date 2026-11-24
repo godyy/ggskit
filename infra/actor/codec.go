@@ -77,12 +77,15 @@ func (c *Codec) Encode(allocator gactor.PacketBufAllocator, ph gactor.PacketHead
 		if err != nil {
 			return nil, pkgerrors.WithMessagef(err, "marshal msg of pid %d failed", p.PID)
 		}
-		buf, err := allocator(ph, 4+len(msgBytes))
+		buf, err := allocator(ph, codecs2s.PayloadHeadLen+len(msgBytes))
 		if err != nil {
 			return nil, pkgerrors.WithMessagef(err, "alloc buf failed")
 		}
 		if err := buf.WriteUint32(uint32(p.PID)); err != nil {
 			return nil, pkgerrors.WithMessage(err, "write pid to buf failed")
+		}
+		if _, err := buf.Write(p.TraceID[:]); err != nil {
+			return nil, pkgerrors.WithMessage(err, "write trace id to buf failed")
 		}
 		if _, err := buf.Write(msgBytes); err != nil {
 			return nil, pkgerrors.WithMessage(err, "write msg to buf failed")
@@ -121,7 +124,7 @@ func (c *Codec) EncodePayload(pt gactor.PacketType, payload any) ([]byte, error)
 
 	case gactor.PacketTypeS2SRpc, gactor.PacketTypeS2SCast:
 		p := payload.(*S2SPayload)
-		return codecs2s.EncodePayload(c.S2S, p.PID, p.Msg)
+		return codecs2s.EncodePayload(c.S2S, p.PID, p.TraceID, p.Msg)
 	default:
 		return nil, errors.New("not implemented")
 	}
@@ -158,11 +161,12 @@ func (c *Codec) DecodePayload(pt gactor.PacketType, b *gactor.Buffer, payload an
 
 	case gactor.PacketTypeS2SRpc, gactor.PacketTypeS2SRpcResp, gactor.PacketTypeS2SCast:
 		p := payload.(*S2SPayload)
-		pid, msg, err := codecs2s.DecodePayload(c.S2S, b.UnreadData())
+		pid, traceID, msg, err := codecs2s.DecodePayload(c.S2S, b.UnreadData())
 		if err != nil {
 			return err
 		}
 		p.PID = pid
+		p.TraceID = traceID
 		p.Msg = msg
 
 	default:
