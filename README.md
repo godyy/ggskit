@@ -22,6 +22,7 @@ ggskit
 │   └── trace        链路追踪 TraceID (W3C Trace Context)
 ├── infra/           基础设施
 │   ├── actor        基于 gactor 的 Actor 封装
+│   ├── app          应用启动与停机流程编排
 │   ├── cluster      基于 gcluster + etcd 的集群服务
 │   ├── mongobd      MongoDB 操作后台
 │   ├── monitor      监控 (pprof / 探针 / prometheus 指标暴露)
@@ -58,6 +59,7 @@ ggskit
   - `Router`: 结合节点分组与 rendezvous hashing 的 Actor 部署节点选择;
   - `TraceIDCarrier` / `CtxTraceID` / `LogWithTraceID`: 链路追踪串联与日志辅助。C2S 请求入口生成 root `TraceID`, 经 S2S 负载逐跳透传, 异步 RPC 回调恢复 traceId, 并由 `LogWithTraceID` 等派生带 `trace_id` 字段的子 logger;
   - [metrics](infra/actor/metrics): 基于 Prometheus 的 `gactor.ServiceMonitor` / `gactor.ServiceMigrationMonitor` 实现, 采集 Actor/定时器/RPC/Cast 与迁移指标。
+- **[app](infra/app)**: 应用启动与停机流程编排。`Task` 描述单个步骤; `App.Start` 按序执行, 任一步骤出错立即中断并返回带步骤名的错误; `App.Stop` 按序执行, 单步出错仅经 `ErrorHandler` 通告而不中断(步骤 panic 会被转换为错误处理)。流程步骤在调用时传入, 无需提前注册。
 - **[cluster](infra/cluster)**: 基于 `gcluster` + etcd 的集群服务。`Center` 负责在 etcd 中注册自身、同步并监听节点列表变更(带租约保活与退避重试); `Node` 描述节点信息; `Service` 组合 Center 与 Agent, 提供节点收发与查询。
 - **[mongobd](infra/mongobd)**: MongoDB 异步操作后台。`BD` 按哈希键将操作符(`OpLoad`/`OpUpdate`/`OpBulk`)分发到多个 `worker` 执行, 支持并发控制、默认超时与 panic 保护。
 - **[monitor](infra/monitor)**: 监控能力。`pprof` 注册标准 pprof 路由; `probe` 提供 `/healthz` 与 `/readyz` 健康就绪探针(支持就绪检查器、门闩与缓存策略); [prometheus](infra/monitor/prometheus) 提供服务层指标暴露入口(注册表构建与 `/metrics` 路由注册)。
