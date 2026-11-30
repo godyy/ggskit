@@ -58,7 +58,7 @@ ggskit
   - `Registry` / `ServerStore`: 基于 Redis 的 Actor 位置注册表(含变更 Stream 与本地缓存)与所属服务器存储;
   - `Router`: 结合节点分组与 rendezvous hashing 的 Actor 部署节点选择;
   - `TraceIDCarrier` / `CtxTraceID` / `LogWithTraceID`: 链路追踪串联与日志辅助。C2S 请求入口生成 root `TraceID`, 经 S2S 负载逐跳透传, 异步 RPC 回调恢复 traceId, 并由 `LogWithTraceID` 等派生带 `trace_id` 字段的子 logger;
-  - [metrics](infra/actor/metrics): 基于 Prometheus 的 `gactor.ServiceMonitor` / `gactor.ServiceMigrationMonitor` 实现, 采集 Actor/定时器/RPC/Cast 与迁移指标。
+  - [metrics](infra/actor/metrics): 基于 Prometheus 的 `gactor.ServiceMonitor` / `gactor.ServiceMigrationMonitor` / `gactor.ServiceMailboxMonitor` 实现, 采集 Actor/定时器/RPC/Cast、迁移与信箱积压指标; 信箱积压包含 `actor_mailbox_length`(Gauge)、`actor_mailbox_high_water_total` / `actor_mailbox_full_total` / `actor_pri_mailbox_blocked_total`(Counter), 标签为 `category` / `id`。
 - **[app](infra/app)**: 应用启动与停机流程编排。`Task` 描述单个步骤; `App.Start` 按序执行, 任一步骤出错立即中断并返回带步骤名的错误; `App.Stop` 按序执行, 单步出错仅经 `ErrorHandler` 通告而不中断(步骤 panic 会被转换为错误处理)。流程步骤在调用时传入, 无需提前注册。
 - **[cluster](infra/cluster)**: 基于 `gcluster` + etcd 的集群服务。`Center` 负责在 etcd 中注册自身、同步并监听节点列表变更(带租约保活与退避重试); `Node` 描述节点信息; `Service` 组合 Center 与 Agent, 提供节点收发与查询。
 - **[mongobd](infra/mongobd)**: MongoDB 异步操作后台。`BD` 按哈希键将操作符(`OpLoad`/`OpUpdate`/`OpBulk`)分发到多个 `worker` 执行, 支持并发控制、默认超时与 panic 保护。

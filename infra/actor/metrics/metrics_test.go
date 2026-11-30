@@ -94,6 +94,33 @@ func TestMonitorMigration(t *testing.T) {
 	}
 }
 
+func TestMonitorMailbox(t *testing.T) {
+	m := newTestMetrics(t)
+	category := gactor.ActorCategory(1)
+	id := gactor.ActorID(7)
+
+	m.MonitorActorMailboxLength(category, id, 5)
+	if got := testutil.ToFloat64(m.mailboxLength.WithLabelValues("c1", "7")); got != 5 {
+		t.Fatalf("mailbox length want 5, got %v", got)
+	}
+
+	m.MonitorActorMailboxHighWater(category, id)
+	if got := testutil.ToFloat64(m.mailboxHighWater.WithLabelValues("c1", "7")); got != 1 {
+		t.Fatalf("mailbox high water want 1, got %v", got)
+	}
+
+	m.MonitorActorMailboxFull(category, id)
+	m.MonitorActorMailboxFull(category, id)
+	if got := testutil.ToFloat64(m.mailboxFull.WithLabelValues("c1", "7")); got != 2 {
+		t.Fatalf("mailbox full want 2, got %v", got)
+	}
+
+	m.MonitorActorPriMailboxBlocked(category, id, 100)
+	if got := testutil.ToFloat64(m.priMailboxBlocked.WithLabelValues("c1", "7")); got != 1 {
+		t.Fatalf("pri mailbox blocked want 1, got %v", got)
+	}
+}
+
 func TestNewDefaultRegistry(t *testing.T) {
 	m, err := New(nil)
 	if err != nil {

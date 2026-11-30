@@ -17,6 +17,7 @@ import (
 var (
 	_ gactor.ServiceMonitor          = (*Metrics)(nil)
 	_ gactor.ServiceMigrationMonitor = (*Metrics)(nil)
+	_ gactor.ServiceMailboxMonitor   = (*Metrics)(nil)
 )
 
 // DefaultNamespace 默认的指标命名空间.
@@ -55,6 +56,14 @@ type Metrics struct {
 	migrationAction *prom.CounterVec
 	// migrationConverged 迁移收敛耗时.
 	migrationConverged prom.Histogram
+	// mailboxLength 普通信箱长度(触发/复位水位线采样值).
+	mailboxLength *prom.GaugeVec
+	// mailboxHighWater 普通信箱越过水位线的累计次数.
+	mailboxHighWater *prom.CounterVec
+	// mailboxFull 普通信箱已满导致消息被拒绝的累计次数.
+	mailboxFull *prom.CounterVec
+	// priMailboxBlocked 优先信箱阻塞累计次数.
+	priMailboxBlocked *prom.CounterVec
 
 	categoryLabeler func(gactor.ActorCategory) string
 }
@@ -121,6 +130,26 @@ func New(cfg *Config) (*Metrics, error) {
 			Help:      "Actor 迁移收敛耗时(秒).",
 			Buckets:   migrationConvergedBuckets,
 		}),
+		mailboxLength: prom.NewGaugeVec(prom.GaugeOpts{
+			Namespace: namespace,
+			Name:      "actor_mailbox_length",
+			Help:      "Actor 普通信箱长度(触发/复位水位线采样值).",
+		}, []string{"category", "id"}),
+		mailboxHighWater: prom.NewCounterVec(prom.CounterOpts{
+			Namespace: namespace,
+			Name:      "actor_mailbox_high_water_total",
+			Help:      "Actor 普通信箱越过水位线的累计次数.",
+		}, []string{"category", "id"}),
+		mailboxFull: prom.NewCounterVec(prom.CounterOpts{
+			Namespace: namespace,
+			Name:      "actor_mailbox_full_total",
+			Help:      "Actor 普通信箱已满导致消息被拒绝的累计次数.",
+		}, []string{"category", "id"}),
+		priMailboxBlocked: prom.NewCounterVec(prom.CounterOpts{
+			Namespace: namespace,
+			Name:      "actor_pri_mailbox_blocked_total",
+			Help:      "Actor 优先信箱阻塞的累计次数.",
+		}, []string{"category", "id"}),
 	}
 
 	collectors := []prom.Collector{
@@ -131,6 +160,10 @@ func New(cfg *Config) (*Metrics, error) {
 		m.commAction,
 		m.migrationAction,
 		m.migrationConverged,
+		m.mailboxLength,
+		m.mailboxHighWater,
+		m.mailboxFull,
+		m.priMailboxBlocked,
 	}
 	for _, collector := range collectors {
 		if err := registry.Register(collector); err != nil {
@@ -191,4 +224,29 @@ func (m *Metrics) MonitorMigrationAction(action gactor.MonitorMigrationAction) {
 // MonitorMigrationConverged 上报 Actor 迁移收敛耗时.
 func (m *Metrics) MonitorMigrationConverged(duration time.Duration) {
 	m.migrationConverged.Observe(duration.Seconds())
+}
+
+// MonitorActorMailboxLength 上报 Actor 普通信箱长度.
+func (m *Metrics) MonitorActorMailboxLength(category gactor.ActorCategory, id gactor.ActorID, length int64) {
+	m.mailboxLength.WithLabelValues(m.categoryLabeler(category), actorIDLabel(id)).Set(float64(length))
+}
+
+// MonitorActorMailboxHighWater 上报 Actor 普通信箱越过水位线.
+func (m *Metrics) MonitorActorMailboxHighWater(category gactor.ActorCategory, id gactor.ActorID) {
+	m.mailboxHighWater.WithLabelValues(m.categoryLabeler(category), actorIDLabel(id)).Inc()
+}
+
+// MonitorActorMailboxFull 上报 Actor 普通信箱已满导致的拒绝.
+func (m *Metrics) MonitorActorMailboxFull(category gactor.ActorCategory, id gactor.ActorID) {
+	m.mailboxFull.WithLabelValues(m.categoryLabeler(category), actorIDLabel(id)).Inc()
+}
+
+// MonitorActorPriMailboxBlocked 上报 Actor 优先信箱阻塞.
+func (m *Metrics) MonitorActorPriMailboxBlocked(category gactor.ActorCategory, id gactor.ActorID, length int) {
+	m.priMailboxBlocked.WithLabelValues(m.categoryLabeler(category), actorIDLabel(id)).Inc()
+}
+
+// actorIDLabel 将 Actor 实例ID 转换为指标标签值.
+func actorIDLabel(id gactor.ActorID) string {
+	return strconv.FormatInt(int64(id), 10)
 }
