@@ -127,6 +127,31 @@ func (bd *BD) Exec(hashKey any, op Op) error {
 	return op.Err()
 }
 
+// QueueStats 待执行操作符队列的统计快照.
+// 采用结构体承载, 便于后续按需扩展字段而不破坏调用方.
+type QueueStats struct {
+	// Total 所有 worker 队列排队总数.
+	Total int
+	// Max 单个 worker 队列的最大长度.
+	Max int
+	// Capacity 所有 worker 队列容量之和.
+	Capacity int
+}
+
+// QueueStats 返回待执行操作符队列的统计快照, 用于观测后台执行的积压情况.
+func (bd *BD) QueueStats() QueueStats {
+	var stats QueueStats
+	for _, wk := range bd.wks {
+		n := len(wk.ops)
+		stats.Total += n
+		if n > stats.Max {
+			stats.Max = n
+		}
+		stats.Capacity += cap(wk.ops)
+	}
+	return stats
+}
+
 // Stop 停止所有后台worker.
 // 等待所有操作符处理完成后返回.
 func (bd *BD) Stop() {
