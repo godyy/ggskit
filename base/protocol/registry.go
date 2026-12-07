@@ -37,7 +37,7 @@ func (r *Registry) Register(msg proto.Message) (PID, error) {
 
 	elemTyp := typ.Elem()
 	msgName := getMessageName(msg, elemTyp)
-	pid := hashPID(msgName)
+	pid := HashPID(msgName)
 	if existsTyp, exists := r.pid2Type[pid]; exists {
 		if existsTyp != elemTyp {
 			return 0, fmt.Errorf("pid %d collision: %s(%s) conflicts with %s", pid, msgName, elemTyp.String(), existsTyp.String())
@@ -68,8 +68,9 @@ func getMessageName(msg proto.Message, elemTyp reflect.Type) string {
 	return elemTyp.Name()
 }
 
-// hashPID 将消息名称稳定映射为 32 位协议 ID.
-func hashPID(name string) PID {
+// HashPID 将消息名称稳定映射为 32 位协议 ID.
+// 算法为 FNV-32a, 属于对外契约: 变更会使所有消息 PID 失效, 禁止修改.
+func HashPID(name string) PID {
 	hasher := fnv.New32a()
 	_, _ = hasher.Write([]byte(name))
 	return hasher.Sum32()
