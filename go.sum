@@ -48,8 +48,8 @@ github.com/goccy/go-yaml v1.19.2/go.mod h1:XBurs7gK8ATbW4ZPGKgcbrY1Br56PdM69F7Lk
 github.com/godbus/dbus/v5 v5.0.4/go.mod h1:xhWf0FNVPg57R7Z0UbKHbJfkEywrmjJnf7w5xrFpKfA=
 github.com/godyy/gactor v0.4.23 h1:b6Z5wE2BfWIzHDZmUiC8chbbYA0fswq5iaDCbh3pTdM=
 github.com/godyy/gactor v0.4.23/go.mod h1:UNhxDBzH1Ag4fRAgnG3NvwuZG7QduSAGqqlp/AFcuoc=
-github.com/godyy/gcluster v0.0.12 h1:6JulPiCmapsr3luT6Wibt/RhI4bF7isJcq65xF3fbbY=
-github.com/godyy/gcluster v0.0.12/go.mod h1:+nX3TStOG8t6/8SkyI2kYpNIvOLNL7mKjRjbkGSCBGs=
+github.com/godyy/gcluster v0.0.13 h1:J7FNPCwZHqM3V24FEinVMCRnGTWCqnImaqbOAmS39ks=
+github.com/godyy/gcluster v0.0.13/go.mod h1:+nX3TStOG8t6/8SkyI2kYpNIvOLNL7mKjRjbkGSCBGs=
 github.com/godyy/glog v0.1.2 h1:rl5DSlOWQ75mwamKUdZk283ufZaKP2CuyvGkDQ35/HY=
 github.com/godyy/glog v0.1.2/go.mod h1:rrqQSrnviKSnnm92twBD4rDE/syOisnqPgXcTSvU44w=
 github.com/godyy/gmpsc v0.0.4 h1:D3tBi3u/JiNCe48+/SSeXH5OoM/IElwnfsDbtNUVXB8=
