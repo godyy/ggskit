@@ -19,6 +19,14 @@ type ServiceConfig struct {
 	// Self 本地节点信息.
 	Self *Node
 
+	// ExtraParser 扩展元数据解析回调: 按节点 category 把 Node.Extra 原始字节解析为业务对象.
+	// 可为 nil, 表示不做解析(GetExtra 返回 nil).
+	ExtraParser func(category string, data []byte) (any, error)
+
+	// ExtraSerializer 扩展元数据序列化回调: 把业务对象序列化为 Node.Extra 原始字节.
+	// 可为 nil, 表示自身不发布类型化扩展元数据(需自行设置 Node.Extra 裸字节).
+	ExtraSerializer func(v any) ([]byte, error)
+
 	// CenterListener 中心监听器.
 	CenterListener CenterListener
 
@@ -42,12 +50,14 @@ type Service struct {
 func NewService(cfg *ServiceConfig) (*Service, error) {
 	// 创建center
 	center, err := NewCenter(&CenterConfig{
-		EndPoints:   cfg.Core.EtcdEndPoints,
-		Root:        cfg.Core.EtcdRoot,
-		WatchPrefix: cfg.Core.EtcdWatchPrefix,
-		Self:        cfg.Self,
-		Listener:    cfg.CenterListener,
-		Log:         cfg.Logger.Named("cluster-center"),
+		EndPoints:       cfg.Core.EtcdEndPoints,
+		Root:            cfg.Core.EtcdRoot,
+		WatchPrefix:     cfg.Core.EtcdWatchPrefix,
+		Self:            cfg.Self,
+		ExtraParser:     cfg.ExtraParser,
+		ExtraSerializer: cfg.ExtraSerializer,
+		Listener:        cfg.CenterListener,
+		Log:             cfg.Logger.Named("cluster-center"),
 	})
 	if err != nil {
 		return nil, err
@@ -130,4 +140,14 @@ func (s *Service) GetNode(nodeID string) (*Node, error) {
 		return nil, errors.New("cluster node type mismatch")
 	}
 	return result, nil
+}
+
+// GetSelf 返回自身节点信息.
+func (s *Service) GetSelf() *Node {
+	return s.center.GetSelf()
+}
+
+// UpdateSelf 将自身节点信息(含扩展元数据)重新发布到集群中心.
+func (s *Service) UpdateSelf(ctx context.Context) error {
+	return s.center.UpdateSelf(ctx)
 }

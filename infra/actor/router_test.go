@@ -159,7 +159,11 @@ func TestRouterUsesCustomNodeGroupStrategy(t *testing.T) {
 			if node == nil {
 				return "", false
 			}
-			return fmt.Sprintf("%s/%d", node.Category, node.ServerId), true
+			group, ok := cluster.NodeExtraAs[int64](node)
+			if !ok {
+				return "", false
+			}
+			return fmt.Sprintf("%s/%d", node.Category, group), true
 		},
 		ActorNodeGroup: func(uid gactor.ActorUID) (string, bool) {
 			if uid.Category != 1 {
@@ -171,10 +175,11 @@ func TestRouterUsesCustomNodeGroupStrategy(t *testing.T) {
 			return "", false
 		},
 	})
-	router.SetNodes([]*cluster.Node{
-		{Category: "game", Name: "node-a", ServerId: 1},
-		{Category: "game", Name: "node-b", ServerId: 2},
-	}, true)
+	nodeA := &cluster.Node{Category: "game", Name: "node-a"}
+	nodeA.SetExtra(int64(1))
+	nodeB := &cluster.Node{Category: "game", Name: "node-b"}
+	nodeB.SetExtra(int64(2))
+	router.SetNodes([]*cluster.Node{nodeA, nodeB}, true)
 
 	nodeID, err := router.PickActorNode(gactor.ActorUID{Category: 1, ID: 1005})
 	if err != nil {

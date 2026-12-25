@@ -19,12 +19,20 @@ import (
 // ErrNodeNotFound 节点未找到错误.
 var ErrNodeNotFound = errors.New("node not found")
 
+// ErrNodeAlreadyRegistered 节点ID已被其它实例注册.
+// 用于节点ID唯一性守卫: 同一 nodeID 在集群内同一时刻只能有一个存活实例.
+var ErrNodeAlreadyRegistered = errors.New("node already registered")
+
 // Node 节点信息.
 type Node struct {
-	Category string `json:"category"` // 节点种类.
-	Name     string `json:"name"`     // 名称.
-	Addr     string `json:"addr"`     // 节点集群内通信地址.
-	ServerId int64  `json:"serverId"` // 节点服务ID.
+	Category string `json:"category"`        // 节点种类.
+	Name     string `json:"name"`            // 名称.
+	Addr     string `json:"addr"`            // 节点集群内通信地址.
+	Extra    []byte `json:"extra,omitempty"` // 扩展元数据原始字节(线上/跨节点传输用).
+
+	// extra 扩展元数据的类型化对象, 不参与序列化.
+	// 可由 GetExtra 取回原地修改, 由 SetExtra 整体设置.
+	extra any
 }
 
 // NewNode 创建节点信息.
@@ -63,8 +71,32 @@ func (n *Node) GetNodeAddr() string {
 	return n.Addr
 }
 
+// GetExtra 返回节点扩展元数据的类型化对象.
+// 返回的是节点自身持有的实例(不是克隆), 可原地修改; 修改后需经 UpdateSelf 持久化.
+func (n *Node) GetExtra() any {
+	return n.extra
+}
+
+// SetExtra 设置节点扩展元数据的类型化对象.
+func (n *Node) SetExtra(v any) {
+	n.extra = v
+}
+
+// NodeExtraAs 将节点扩展元数据断言为类型 T.
+func NodeExtraAs[T any](n *Node) (T, bool) {
+	var zero T
+	if n == nil {
+		return zero, false
+	}
+	v, ok := n.extra.(T)
+	return v, ok
+}
+
 // String 节点信息字符串表示.
 func (n *Node) String() string {
+	if len(n.Extra) > 0 {
+		return fmt.Sprintf("{Category:%s, Name:%s, Addr:%s, Extra:%s}", n.Category, n.Name, n.Addr, string(n.Extra))
+	}
 	return fmt.Sprintf("{Category:%s, Name:%s, Addr:%s}", n.Category, n.Name, n.Addr)
 }
 
@@ -106,6 +138,14 @@ type CenterConfig struct {
 
 	// Self 自身节点信息.
 	Self *Node
+
+	// ExtraParser 扩展元数据解析回调: 按节点 category 把 Node.Extra 原始字节解析为业务对象.
+	// 可为 nil, 表示不做解析(GetExtra 返回 nil).
+	ExtraParser func(category string, data []byte) (any, error)
+
+	// ExtraSerializer 扩展元数据序列化回调: 把业务对象序列化为 Node.Extra 原始字节.
+	// 可为 nil, 表示自身不发布类型化扩展元数据(需自行设置 Node.Extra 裸字节).
+	ExtraSerializer func(v any) ([]byte, error)
 
 	// CenterListener 监听器.
 	Listener CenterListener
@@ -191,6 +231,9 @@ type Center struct {
 	cfg        *CenterConfig
 	selfNodeId string
 	etcdCli    *etcdv3.Client
+
+	// selfMu 保护自身节点 cfg.Self 与 leaseID, 串行化自身节点的注册/持久化.
+	selfMu sync.Mutex
 
 	mu    sync.RWMutex
 	nodes map[string]*Node
@@ -320,8 +363,8 @@ func parseNodeKey(root, key string) (string, bool) {
 }
 
 // parseNode 解析节点信息.
-func parseNode(root, key string, val []byte) (*Node, string, error) {
-	nodeId, ok := parseNodeKey(root, key)
+func (c *Center) parseNode(key string, val []byte) (*Node, string, error) {
+	nodeId, ok := parseNodeKey(c.cfg.Root, key)
 	if !ok {
 		return nil, "", fmt.Errorf("invalid node key %s", key)
 	}
@@ -341,6 +384,15 @@ func parseNode(root, key string, val []byte) (*Node, string, error) {
 	}
 	if n.Name != name {
 		return nil, "", fmt.Errorf("node %s name not match, expect %s, got %s", nodeId, name, n.Name)
+	}
+	// 解析扩展元数据: 失败时记日志并保留节点(GetExtra 为 nil), 不因 Extra 损坏丢弃在线信息.
+	if c.cfg.ExtraParser != nil && len(n.Extra) > 0 {
+		extra, err := c.cfg.ExtraParser(n.Category, n.Extra)
+		if err != nil {
+			c.getLog().Errorf("parse node %s extra: %v", nodeId, err)
+		} else {
+			n.extra = extra
+		}
 	}
 	return n, nodeId, nil
 }
@@ -368,14 +420,71 @@ func (c *Center) checkLeaseAlive(ctx context.Context) (bool, error) {
 }
 
 // registerSelf 使用当前租约将自身节点信息写入 etcd。
+// 采用「仅当 key 不存在才写入」的事务, 保证同一 nodeID 同一时刻只有一个存活实例.
 func (c *Center) registerSelf(ctx context.Context) error {
+	c.selfMu.Lock()
+	defer c.selfMu.Unlock()
+	return c.registerSelfLocked(ctx)
+}
+
+// registerSelfLocked 注册自身节点, 需在 selfMu 持有下调用.
+// 采用「仅当 key 不存在才写入」的事务, 保证同一 nodeID 同一时刻只有一个存活实例.
+func (c *Center) registerSelfLocked(ctx context.Context) error {
+	// 序列化前把类型化扩展元数据同步到裸字节字段.
+	if err := c.syncSelfExtraLocked(); err != nil {
+		return err
+	}
+
 	val, err := json.Marshal(c.cfg.Self)
 	if err != nil {
 		return pkgerrors.WithMessage(err, "marshal self node")
 	}
 	key := c.cfg.Root + "/" + c.selfNodeId
-	_, err = c.etcdCli.Put(ctx, key, string(val), etcdv3.WithLease(c.leaseID))
+	resp, err := c.etcdCli.Txn(ctx).
+		If(etcdv3.Compare(etcdv3.CreateRevision(key), "=", 0)).
+		Then(etcdv3.OpPut(key, string(val), etcdv3.WithLease(c.leaseID))).
+		Commit()
 	if err != nil {
+		return pkgerrors.WithMessage(err, "put self node to etcd")
+	}
+	if !resp.Succeeded {
+		// key 已存在, 说明已有其它实例以该 nodeID 注册.
+		return ErrNodeAlreadyRegistered
+	}
+	return nil
+}
+
+// syncSelfExtraLocked 把自身类型化扩展元数据序列化到裸字节字段 Extra, 需在 selfMu 持有下调用.
+// 未配置 ExtraSerializer 时不处理(退化为直接使用 Node.Extra 裸字节).
+func (c *Center) syncSelfExtraLocked() error {
+	if c.cfg.ExtraSerializer == nil {
+		return nil
+	}
+	b, err := c.cfg.ExtraSerializer(c.cfg.Self.extra)
+	if err != nil {
+		return pkgerrors.WithMessage(err, "serialize self node extra")
+	}
+	c.cfg.Self.Extra = b
+	return nil
+}
+
+// UpdateSelf 将自身节点信息(含扩展元数据)重新发布到 etcd.
+// 数据已维护在 Node 上, 本接口只做持久化: 使用普通 Put(非唯一性事务), 允许覆盖自身已注册的 key.
+func (c *Center) UpdateSelf(ctx context.Context) error {
+	c.selfMu.Lock()
+	defer c.selfMu.Unlock()
+
+	// 序列化前把类型化扩展元数据同步到裸字节字段.
+	if err := c.syncSelfExtraLocked(); err != nil {
+		return err
+	}
+
+	val, err := json.Marshal(c.cfg.Self)
+	if err != nil {
+		return pkgerrors.WithMessage(err, "marshal self node")
+	}
+	key := c.cfg.Root + "/" + c.selfNodeId
+	if _, err := c.etcdCli.Put(ctx, key, string(val), etcdv3.WithLease(c.leaseID)); err != nil {
 		return pkgerrors.WithMessage(err, "put self node to etcd")
 	}
 	return nil
@@ -386,10 +495,13 @@ func (c *Center) grantLeaseAndReregisterSelf(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, opTimeout*2)
 	defer cancel()
 
+	c.selfMu.Lock()
+	defer c.selfMu.Unlock()
+
 	if err := c.grantLease(ctx); err != nil {
 		return err
 	}
-	if err := c.registerSelf(ctx); err != nil {
+	if err := c.registerSelfLocked(ctx); err != nil {
 		return err
 	}
 	return nil
@@ -412,7 +524,7 @@ func (c *Center) syncNodes(ctx context.Context, withTimeout bool) (int64, error)
 	nodeMap := make(map[string]*Node, len(resp.Kvs))
 	nodeList := make([]*Node, 0, len(resp.Kvs))
 	for _, kv := range resp.Kvs {
-		n, id, err := parseNode(c.cfg.Root, string(kv.Key), kv.Value)
+		n, id, err := c.parseNode(string(kv.Key), kv.Value)
 		if err != nil {
 			c.getLog().Errorf("syncNodes: parse node %s: %v", string(kv.Key), err)
 			continue
@@ -593,7 +705,7 @@ func (c *Center) watch(ctx context.Context, startRev int64) {
 				for _, ev := range wresp.Events {
 					switch ev.Type {
 					case etcdv3.EventTypePut:
-						n, id, err := parseNode(c.cfg.Root, string(ev.Kv.Key), ev.Kv.Value)
+						n, id, err := c.parseNode(string(ev.Kv.Key), ev.Kv.Value)
 						if err != nil {
 							c.getLog().Errorf("watch: add: parse node %s: %v", string(ev.Kv.Key), err)
 							continue
